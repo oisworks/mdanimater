@@ -3,10 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   columnContentWidths,
-  columnWidthFromPixels,
   displayWidth,
-  formatDelimiterCell,
-  minimumColumnWidth,
   parseColumnWidth,
 } from "../src/rich-editor/domain/tableColumnWidths.js";
 
@@ -45,60 +42,6 @@ describe("parseColumnWidth", () => {
     // This is what the table-format rule and Prettier write.
     expect(parseColumnWidth("---------", 9)).toBeNull();
     expect(parseColumnWidth(":-------:", 9)).toBeNull();
-  });
-});
-
-describe("formatDelimiterCell", () => {
-  it("writes three dashes when a column has no width", () => {
-    expect(formatDelimiterCell("left", null, 9)).toBe("---");
-    expect(formatDelimiterCell("center", null, 9)).toBe(":---:");
-    expect(formatDelimiterCell("right", null, 9)).toBe("---:");
-  });
-
-  it("writes the width as the cell length, colons included", () => {
-    expect(formatDelimiterCell("left", 12, 3)).toBe("------------");
-    expect(formatDelimiterCell("center", 12, 3)).toBe(":----------:");
-    expect(formatDelimiterCell("right", 12, 3)).toBe("-----------:");
-  });
-
-  it("keeps at least four dashes so the width is not read back as none", () => {
-    expect(formatDelimiterCell("left", 2, 3)).toBe("----");
-    expect(formatDelimiterCell("center", 2, 3)).toBe(":----:");
-    expect(formatDelimiterCell("right", 2, 3)).toBe("----:");
-  });
-
-  it("adds one when the width matches the content width", () => {
-    expect(formatDelimiterCell("left", 9, 9)).toBe("----------");
-    expect(parseColumnWidth(formatDelimiterCell("center", 9, 9), 9)).toBe(10);
-  });
-
-  it("round-trips through parseColumnWidth", () => {
-    for (const alignment of ["left", "center", "right"]) {
-      for (const width of [minimumColumnWidth(alignment), 7, 20, 41]) {
-        const cell = formatDelimiterCell(alignment, width, 3);
-        expect(parseColumnWidth(cell, 3)).toBe(width);
-      }
-    }
-  });
-});
-
-describe("minimumColumnWidth", () => {
-  it("leaves room for four dashes plus the alignment colons", () => {
-    expect(minimumColumnWidth("left")).toBe(4);
-    expect(minimumColumnWidth("right")).toBe(5);
-    expect(minimumColumnWidth("center")).toBe(6);
-  });
-});
-
-describe("columnWidthFromPixels", () => {
-  it("rounds to whole characters", () => {
-    expect(columnWidthFromPixels(100, 8, "left")).toBe(13);
-    expect(columnWidthFromPixels(96, 8, "left")).toBe(12);
-  });
-
-  it("never goes below the minimum width", () => {
-    expect(columnWidthFromPixels(-50, 8, "left")).toBe(4);
-    expect(columnWidthFromPixels(8, 8, "center")).toBe(6);
   });
 });
 

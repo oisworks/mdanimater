@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.3.4 - 2026-12-07
 
 - Read existing GitHub PR and GitLab.com MR review comments inside the IDE through authenticated official CLIs, with refresh.
 - Show Git additions, modifications and deletions beside the rich editor scrollbar, separately from lint markers, with click-to-scroll navigation.
-- Keep table column resizing in editor display state instead of rewriting Markdown. Width adjustments last for the open editor session; existing source widths remain readable.
+- Keep the space after the list marker when Enter at the start of an item creates an empty item above it.
+- Save table column widths in each file’s workspace display settings. Resizing or resetting columns leaves the Markdown and its undo history intact.
 
 ## 0.3.3 - 2026-11-13
 

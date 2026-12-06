@@ -2,13 +2,12 @@
 //
 // Dragging the handle on a header cell's right edge resizes that column the
 // way a spreadsheet does: the other columns keep the width they had when the
-// drag started and the table grows or shrinks. The drag only changes the DOM;
-// the widths reach display-only editor state on release. Markdown and its
-// undo history are unchanged.
-import { columnWidthFromPixels } from "../../domain/tableColumnWidths.js";
+// drag started and the table grows or shrinks. The drag previews in the DOM
+// and commits the display settings on release.
 
 const CHARACTER_PROBE_LENGTH = 10;
 const FALLBACK_CHARACTER_PIXELS = 8;
+const MIN_COLUMN_WIDTH = 4;
 
 /**
  * One <col> per column. Widths go there rather than on the cells: `ch`
@@ -55,7 +54,6 @@ export function applyColumnWidths(table, widths) {
  *   when it leaves the DOM (the table was redrawn).
  * @param {number} options.columnIndex
  * @param {() => (number | null)[]} options.getWidths The stored widths.
- * @param {() => ("left" | "center" | "right")[]} options.getAlignments
  * @param {(widths: number[]) => void} options.onResize
  * @param {() => void} options.onReset
  * @returns {HTMLElement}
@@ -64,7 +62,6 @@ export function createColumnResizeHandle({
   wrapper,
   columnIndex,
   getWidths,
-  getAlignments,
   onResize,
   onReset,
 }) {
@@ -84,7 +81,6 @@ export function createColumnResizeHandle({
       columnIndex,
       startX: event.clientX,
       storedWidths: getWidths(),
-      alignments: getAlignments(),
       onResize,
     });
   });
@@ -100,7 +96,7 @@ export function createColumnResizeHandle({
   return handle;
 }
 
-function startDrag({ wrapper, table, columnIndex, startX, storedWidths, alignments, onResize }) {
+function startDrag({ wrapper, table, columnIndex, startX, storedWidths, onResize }) {
   // Measured on the first move, so a plain click changes nothing.
   let startWidths = null;
   let characterPixels = FALLBACK_CHARACTER_PIXELS;
@@ -123,7 +119,7 @@ function startDrag({ wrapper, table, columnIndex, startX, storedWidths, alignmen
     }
     if (!startWidths) {
       characterPixels = measureCharacterPixels(table);
-      startWidths = measureColumnWidths(table, characterPixels, alignments);
+      startWidths = measureColumnWidths(table, characterPixels);
       wrapper.classList.add("is-resizing-column");
     }
     const startPixels = startWidths[columnIndex] * characterPixels;
@@ -132,7 +128,6 @@ function startDrag({ wrapper, table, columnIndex, startX, storedWidths, alignmen
         ? columnWidthFromPixels(
             startPixels + event.clientX - startX,
             characterPixels,
-            alignments[index],
           )
         : width,
     );
@@ -159,15 +154,15 @@ function startDrag({ wrapper, table, columnIndex, startX, storedWidths, alignmen
   document.addEventListener("keydown", onKeydown, true);
 }
 
-function measureColumnWidths(table, characterPixels, alignments) {
+function measureColumnWidths(table, characterPixels) {
   const headerCells = [...table.querySelectorAll("thead .cm-rich-table-cell")];
-  return headerCells.map((cell, index) =>
-    columnWidthFromPixels(
-      cell.getBoundingClientRect().width,
-      characterPixels,
-      alignments[index],
-    ),
+  return headerCells.map((cell) =>
+    columnWidthFromPixels(cell.getBoundingClientRect().width, characterPixels),
   );
+}
+
+function columnWidthFromPixels(pixels, characterPixels) {
+  return Math.max(MIN_COLUMN_WIDTH, Math.round(pixels / characterPixels));
 }
 
 // 1ch in the table's own font, so the stored widths match what is drawn.

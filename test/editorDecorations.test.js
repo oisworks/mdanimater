@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { insertNewlineContinueMarkup } from "@codemirror/lang-markdown";
 import { indentUnit } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
-import { keymap } from "@codemirror/view";
 
 import {
   CheckboxWidget,
@@ -505,19 +503,21 @@ describe("inline and line decorations", () => {
       extraExtensions: [
         indentUnit.of("\t"),
         EditorState.tabSize.of(4),
-        keymap.of([{ key: "Enter", run: insertNewlineContinueMarkup }]),
       ],
     });
     const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
     harness.view.contentDOM.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
     const emptyLine = harness.view.state.doc.line(indent ? 3 : 1);
-    expect(emptyLine.text).toBe(`${indent}${marker}`);
+    expect(emptyLine.text).toBe(`${indent}${marker} `);
     const markers = harness.entries().filter((entry) => entry.name === "ListMarkerWidget");
     expect(markers).toHaveLength(indent ? 3 : 2);
     expect(markers.some((entry) => entry.from === emptyLine.from + indent.length && entry.to === emptyLine.to)).toBe(true);
     expect(harness.view.contentDOM.querySelectorAll(".cm-list-marker")).toHaveLength(markers.length);
     expect(harness.view.state.doc.sliceString(harness.view.state.selection.main.head)).toBe("操業度差異");
+    harness.view.dispatch({ selection: { anchor: emptyLine.to } });
+    harness.view.dispatch(harness.view.state.replaceSelection("追加項目"));
+    expect(harness.view.state.doc.line(emptyLine.number).text).toBe(`${indent}${marker} 追加項目`);
     expect(harness.calls.errors).toEqual([]);
   });
 

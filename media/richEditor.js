@@ -46404,7 +46404,6 @@
   }
 
   // src/rich-editor/domain/tableColumnWidths.js
-  var MIN_DASHES = 4;
   var MINIMAL_DASHES = 3;
   function displayWidth(text2) {
     let width = 0;
@@ -46436,30 +46435,6 @@
       return null;
     }
     return value.length;
-  }
-  function minimumColumnWidth(alignment) {
-    return MIN_DASHES + colonCount(alignment);
-  }
-  function formatDelimiterCell(alignment, width, contentWidth) {
-    let length = MINIMAL_DASHES + colonCount(alignment);
-    if (width !== null && width !== void 0) {
-      length = Math.max(minimumColumnWidth(alignment), Math.round(width));
-      if (length === contentWidth) {
-        length += 1;
-      }
-    }
-    const dashes = "-".repeat(length - colonCount(alignment));
-    if (alignment === "center") return `:${dashes}:`;
-    if (alignment === "right") return `${dashes}:`;
-    return dashes;
-  }
-  function columnWidthFromPixels(pixels, characterPixels, alignment) {
-    return Math.max(minimumColumnWidth(alignment), Math.round(pixels / characterPixels));
-  }
-  function colonCount(alignment) {
-    if (alignment === "center") return 2;
-    if (alignment === "right") return 1;
-    return 0;
   }
 
   // src/rich-editor/domain/markdownBlocks.js
@@ -46936,6 +46911,7 @@
       columnCount,
       alignments,
       columnWidths,
+      delimiterCells: delimiterCells.map((cell) => cell.text),
       indent: headerRow.indent,
       usesLeadingPipe: headerRow.usesLeadingPipe,
       usesTrailingPipe: headerRow.usesTrailingPipe,
@@ -48032,6 +48008,36 @@
   var listIndentKeymap = [
     { key: "Tab", run: shiftListCommand("indent"), shift: shiftListCommand("outdent") }
   ];
+
+  // src/rich-editor/presentation/codemirror/markdownEditing.js
+  function continueMarkdownMarkup(view2) {
+    const { state } = view2;
+    if (state.readOnly) return false;
+    return insertNewlineContinueMarkup({
+      state,
+      dispatch(transaction) {
+        const separators = [];
+        transaction.changes.iterChanges((from3, to, insertedFrom, _insertedTo, inserted) => {
+          if (from3 < to && inserted.lines > 1 && inserted.line(1).length === 0 && /^[ \t]+$/.test(state.doc.sliceString(from3, to)) && syntaxTree(state).resolveInner(from3, -1).name === "ListMark") {
+            separators.push({ from: insertedFrom, insert: state.doc.sliceString(from3, to) });
+          }
+        });
+        if (separators.length === 0) {
+          view2.dispatch(transaction);
+          return;
+        }
+        view2.dispatch({
+          changes: transaction.changes,
+          selection: transaction.selection,
+          scrollIntoView: transaction.scrollIntoView,
+          userEvent: "input"
+        }, { changes: separators, sequential: true });
+      }
+    });
+  }
+  var markdownEditing = Prec.high(keymap.of(
+    markdownKeymap.map((binding) => binding.key === "Enter" ? { ...binding, run: continueMarkdownMarkup } : binding)
+  ));
 
   // src/rich-editor/presentation/codemirror/slashCommands.js
   var slashCommands = [
@@ -50817,6 +50823,7 @@
   // src/rich-editor/presentation/table/columnResize.js
   var CHARACTER_PROBE_LENGTH = 10;
   var FALLBACK_CHARACTER_PIXELS = 8;
+  var MIN_COLUMN_WIDTH = 4;
   function createColumnGroup(columnCount) {
     const colgroup = document.createElement("colgroup");
     for (let index = 0; index < columnCount; index += 1) {
@@ -50845,7 +50852,6 @@
     wrapper,
     columnIndex,
     getWidths,
-    getAlignments,
     onResize,
     onReset
   }) {
@@ -50865,7 +50871,6 @@
         columnIndex,
         startX: event.clientX,
         storedWidths: getWidths(),
-        alignments: getAlignments(),
         onResize
       });
     });
@@ -50880,7 +50885,7 @@
     });
     return handle;
   }
-  function startDrag({ wrapper, table, columnIndex, startX, storedWidths, alignments, onResize }) {
+  function startDrag({ wrapper, table, columnIndex, startX, storedWidths, onResize }) {
     let startWidths = null;
     let characterPixels = FALLBACK_CHARACTER_PIXELS;
     let widths = null;
@@ -50901,15 +50906,14 @@
       }
       if (!startWidths) {
         characterPixels = measureCharacterPixels(table);
-        startWidths = measureColumnWidths(table, characterPixels, alignments);
+        startWidths = measureColumnWidths(table, characterPixels);
         wrapper.classList.add("is-resizing-column");
       }
       const startPixels = startWidths[columnIndex] * characterPixels;
       widths = startWidths.map(
         (width, index) => index === columnIndex ? columnWidthFromPixels(
           startPixels + event.clientX - startX,
-          characterPixels,
-          alignments[index]
+          characterPixels
         ) : width
       );
       applyColumnWidths(table, widths);
@@ -50933,15 +50937,14 @@
     document.addEventListener("mouseup", onUp, true);
     document.addEventListener("keydown", onKeydown, true);
   }
-  function measureColumnWidths(table, characterPixels, alignments) {
+  function measureColumnWidths(table, characterPixels) {
     const headerCells = [...table.querySelectorAll("thead .cm-rich-table-cell")];
     return headerCells.map(
-      (cell, index) => columnWidthFromPixels(
-        cell.getBoundingClientRect().width,
-        characterPixels,
-        alignments[index]
-      )
+      (cell) => columnWidthFromPixels(cell.getBoundingClientRect().width, characterPixels)
     );
+  }
+  function columnWidthFromPixels(pixels, characterPixels) {
+    return Math.max(MIN_COLUMN_WIDTH, Math.round(pixels / characterPixels));
   }
   function measureCharacterPixels(table) {
     const probe = document.createElement("span");
@@ -50953,41 +50956,58 @@
     return pixels > 0 ? pixels : FALLBACK_CHARACTER_PIXELS;
   }
 
-  // src/rich-editor/presentation/table/displayWidths.js
-  var setTableDisplayWidths = StateEffect.define();
-  var tableDisplayWidthsField = StateField.define({
-    create: () => [],
-    update(entries, transaction) {
-      if (transaction.docChanged && entries.length) {
-        const tables = findTableBlocks(transaction.newDoc);
-        entries = entries.flatMap((entry) => {
-          let deleted = false;
-          transaction.changes.iterChanges((from4, to, _newFrom, _newTo, inserted) => {
-            if (from4 <= entry.from && to >= entry.to && inserted.length === 0) deleted = true;
-          });
-          if (deleted) return [];
-          const from3 = transaction.changes.mapPos(entry.from, 1);
-          const replacementFrom = transaction.changes.mapPos(entry.from, -1);
-          const table = tables.find(
-            (candidate) => candidate.from === from3 || candidate.from === replacementFrom
-          );
-          return table && table.columnCount === entry.widths.length ? [{ from: table.from, to: table.sourceTo, widths: entry.widths }] : [];
-        });
+  // src/rich-editor/presentation/table/tableColumnLayout.js
+  var setTableColumnWidths = StateEffect.define();
+  var tableColumnLayout = StateField.define({
+    create: () => /* @__PURE__ */ new Map(),
+    update(layouts, transaction) {
+      const changes = transaction.effects.filter((effect) => effect.is(setTableColumnWidths));
+      if (changes.length === 0 && (!transaction.docChanged || layouts.size === 0)) {
+        return layouts;
       }
-      for (const effect of transaction.effects) {
-        if (effect.is(setTableDisplayWidths)) {
-          entries = entries.filter((entry) => entry.from !== effect.value.from);
-          entries = [...entries, { ...effect.value, widths: [...effect.value.widths] }];
+      const tables = findTableBlocks(transaction.newDoc);
+      const tablesByPosition = new Map(tables.map((table) => [table.from, table]));
+      const replacements = /* @__PURE__ */ new Map();
+      transaction.changes.iterChangedRanges((from3, to, nextFrom, nextTo) => {
+        if (from3 < to && nextFrom < nextTo) replacements.set(from3, nextFrom);
+      });
+      const widthsByPosition = /* @__PURE__ */ new Map();
+      for (const { from: from3, header: header2, widths } of layouts.values()) {
+        const position = transaction.changes.mapPos(from3, 1, MapMode.TrackAfter);
+        if (position !== null) {
+          widthsByPosition.set(position, widths);
+        } else {
+          const replacement = tablesByPosition.get(replacements.get(from3));
+          if (replacement?.rows[0].line.text === header2) {
+            widthsByPosition.set(replacement.from, widths);
+          }
         }
       }
-      return entries;
+      for (const { value: { from: from3, widths } } of changes) {
+        widthsByPosition.set(from3, widths);
+      }
+      const next2 = /* @__PURE__ */ new Map();
+      for (const table of tables) {
+        const widths = widthsByPosition.get(table.from);
+        if (widths?.length !== table.columnCount) continue;
+        const header2 = table.rows[0].line.text;
+        const previous = layouts.get(table.from);
+        next2.set(table.from, previous?.widths === widths && previous.header === header2 ? previous : { from: table.from, header: header2, widths });
+      }
+      return next2.size === layouts.size && [...next2.values()].every((layout) => layouts.get(layout.from) === layout) ? layouts : next2;
     }
   });
-  function getTableDisplayWidths(state, tableBlock) {
-    const entry = state.field(tableDisplayWidthsField, false)?.find(
-      (candidate) => candidate.from === tableBlock.from
-    );
-    return entry?.widths.length === tableBlock.columnCount ? entry.widths : tableBlock.columnWidths;
+  function restoreTableColumnLayout(state, savedLayouts) {
+    const layouts = /* @__PURE__ */ new Map();
+    if (!Array.isArray(savedLayouts) || savedLayouts.length === 0) return layouts;
+    const tables = new Map(findTableBlocks(state.doc).map((table) => [table.from, table]));
+    for (const layout of savedLayouts) {
+      const table = tables.get(layout?.from);
+      if (table && table.rows[0].line.text === layout.header && Array.isArray(layout.widths) && layout.widths.length === table.columnCount && layout.widths.every((width) => width === null || Number.isFinite(width) && width > 0)) {
+        layouts.set(table.from, layout);
+      }
+    }
+    return layouts;
   }
 
   // src/rich-editor/presentation/table/tablePreview.js
@@ -51205,7 +51225,7 @@
           );
         }
         table.appendChild(tbody);
-        applyColumnWidths(table, getTableDisplayWidths(view2.state, this.tableBlock));
+        applyColumnWidths(table, this.getColumnWidths(view2));
         if (!readOnly2) {
           const toolbar = document.createElement("div");
           toolbar.className = "cm-rich-table-toolbar";
@@ -51387,13 +51407,12 @@
                 createColumnResizeHandle({
                   wrapper,
                   columnIndex,
-                  getWidths: () => getTableDisplayWidths(view2.state, this.tableBlock),
-                  getAlignments: () => this.tableBlock.alignments,
+                  getWidths: () => this.getColumnWidths(view2),
                   onResize: (widths) => this.resizeColumns(view2, wrapper, widths),
                   onReset: () => this.resizeColumns(
                     view2,
                     wrapper,
-                    this.tableBlock.columnWidths.map(() => null)
+                    this.getColumnWidths(view2).map(() => null)
                   )
                 })
               );
@@ -51568,11 +51587,15 @@
             rows[startRow + rowOffset][startColumn + columnOffset] = value;
           });
         });
-        const alignments = [...this.tableBlock.alignments];
-        while (alignments.length < requiredColumns) alignments.push("left");
-        const widths = [...this.tableBlock.columnWidths];
+        if (requiredColumns === this.tableBlock.columnCount) {
+          this.replaceTable(view2, rows);
+          return;
+        }
+        const delimiters2 = [...this.tableBlock.delimiterCells];
+        const widths = [...this.getColumnWidths(view2)];
+        while (delimiters2.length < requiredColumns) delimiters2.push("---");
         while (widths.length < requiredColumns) widths.push(null);
-        this.replaceTable(view2, rows, alignments, widths);
+        this.replaceTable(view2, rows, delimiters2, widths);
       }
       focusSource(view2, sourceFrom) {
         if (view2.state.readOnly) {
@@ -51627,22 +51650,19 @@ ${rowText}`;
         this.replaceTable(
           view2,
           rows,
-          [...this.tableBlock.alignments, "left"],
-          [...this.tableBlock.columnWidths, null]
+          [...this.tableBlock.delimiterCells, "---"],
+          [...this.getColumnWidths(view2), null]
         );
+      }
+      getColumnWidths(view2) {
+        return view2.state.field(tableColumnLayout).get(this.tableBlock.from)?.widths ?? this.tableBlock.columnWidths;
       }
       resizeColumns(view2, wrapper, widths) {
         if (view2.state.readOnly) {
           return;
         }
-        view2.dispatch({
-          effects: setTableDisplayWidths.of({
-            from: this.tableBlock.from,
-            to: this.tableBlock.sourceTo,
-            widths
-          })
-        });
         applyColumnWidths(wrapper.querySelector(".cm-rich-table"), widths);
+        view2.dispatch({ effects: setTableColumnWidths.of({ from: this.tableBlock.from, widths }) });
         requestEditorMeasure2(view2);
       }
       applyTableContextAction(view2, wrapper, rowIndex, columnIndex, action) {
@@ -51650,13 +51670,14 @@ ${rowText}`;
           return;
         }
         const rows = collectEditableTableRows(wrapper, this.tableBlock);
-        const alignments = [...this.tableBlock.alignments];
-        const widths = [...this.tableBlock.columnWidths];
+        const widths = [...this.getColumnWidths(view2)];
         const columnCount = Math.max(1, this.tableBlock.columnCount);
+        let delimiters2 = this.tableBlock.delimiterCells;
         if (action === "add-column-left" || action === "add-column-right") {
           const insertAt = action === "add-column-left" ? Math.max(0, Math.min(columnIndex, columnCount)) : Math.min(columnIndex + 1, columnCount);
           rows.forEach((row) => row.splice(insertAt, 0, ""));
-          alignments.splice(insertAt, 0, "left");
+          delimiters2 = Array.from({ length: columnCount }, (_, index) => delimiters2[index] ?? "---");
+          delimiters2.splice(insertAt, 0, "---");
           widths.splice(insertAt, 0, null);
         } else if (action === "delete-column") {
           if (columnCount <= 1) {
@@ -51664,7 +51685,8 @@ ${rowText}`;
           }
           const deleteAt = Math.max(0, Math.min(columnIndex, columnCount - 1));
           rows.forEach((row) => row.splice(deleteAt, 1));
-          alignments.splice(deleteAt, 1);
+          delimiters2 = Array.from({ length: columnCount }, (_, index) => delimiters2[index] ?? "---");
+          delimiters2.splice(deleteAt, 1);
           widths.splice(deleteAt, 1);
         } else if (action === "add-row-above" || action === "add-row-below") {
           if (rowIndex <= 0) {
@@ -51674,7 +51696,7 @@ ${rowText}`;
           rows.splice(
             insertAt,
             0,
-            Array.from({ length: alignments.length }, () => "")
+            Array.from({ length: columnCount }, () => "")
           );
         } else if (action === "delete-row") {
           if (rowIndex <= 0 || rowIndex >= rows.length) {
@@ -51684,7 +51706,7 @@ ${rowText}`;
         } else {
           return;
         }
-        this.replaceTable(view2, rows, alignments, widths);
+        this.replaceTable(view2, rows, delimiters2, widths);
       }
       commitTableEdits(view2, wrapper) {
         if (view2.state.readOnly) {
@@ -51696,16 +51718,11 @@ ${rowText}`;
         const rows = collectEditableTableRows(wrapper, this.tableBlock);
         this.replaceTable(view2, rows);
       }
-      replaceTable(view2, rows, alignments = this.tableBlock.alignments, widths = this.tableBlock.columnWidths) {
+      replaceTable(view2, rows, delimiters2 = this.tableBlock.delimiterCells, widths = this.getColumnWidths(view2)) {
         if (view2.state.readOnly) {
           return;
         }
-        const nextText = serializeMarkdownTable(
-          this.tableBlock,
-          rows,
-          alignments,
-          widths
-        );
+        const nextText = serializeMarkdownTable(this.tableBlock, rows, delimiters2);
         const currentText2 = view2.state.doc.sliceString(
           this.tableBlock.from,
           this.tableBlock.sourceTo
@@ -51719,7 +51736,10 @@ ${rowText}`;
             to: this.tableBlock.sourceTo,
             insert: nextText
           },
-          effects: setActiveTableEdit.of(null)
+          effects: [
+            setActiveTableEdit.of(null),
+            ...view2.state.field(tableColumnLayout).has(this.tableBlock.from) || this.tableBlock.columnWidths.some((width) => width !== null) ? [setTableColumnWidths.of({ from: this.tableBlock.from, widths })] : []
+          ]
         });
         requestEditorMeasure2(view2);
       }
@@ -51816,41 +51836,21 @@ ${rowText}`;
         })
       );
     }
-    function serializeMarkdownTable(tableBlock, rows, alignments = tableBlock.alignments, widths = tableBlock.columnWidths) {
+    function serializeMarkdownTable(tableBlock, rows, delimiters2) {
       const columnCount = Math.max(
         1,
-        alignments.length,
+        delimiters2.length,
         ...rows.map((row) => row.length)
-      );
-      const normalizedAlignments = Array.from(
-        { length: columnCount },
-        (_, index) => alignments[index] || "left"
-      );
-      const normalizedWidths = Array.from(
-        { length: columnCount },
-        (_, index) => widths[index] ?? null
       );
       const normalizedRows = rows.map(
         (row) => Array.from({ length: columnCount }, (_, index) => row[index] || "")
       );
       const header2 = normalizedRows[0] || Array.from({ length: columnCount }, () => "");
       const bodyRows = normalizedRows.slice(1);
-      const contentWidths = columnContentWidths(
-        [header2, ...bodyRows].map((row) => row.map(formatMarkdownTableCell)),
-        columnCount
-      );
+      const delimiterRow = delimiters2 === tableBlock.delimiterCells && delimiters2.length === columnCount ? tableBlock.sourceRows[1].line.text : formatMarkdownTableRow(tableBlock, Array.from({ length: columnCount }, (_, index) => delimiters2[index] ?? "---"));
       return [
         formatMarkdownTableRow(tableBlock, header2),
-        formatMarkdownTableRow(
-          tableBlock,
-          normalizedAlignments.map(
-            (alignment, index) => formatDelimiterCell(
-              alignment,
-              normalizedWidths[index],
-              contentWidths[index]
-            )
-          )
-        ),
+        delimiterRow,
         ...bodyRows.map((row) => formatMarkdownTableRow(tableBlock, row))
       ].join("\n");
     }
@@ -52613,7 +52613,6 @@ ${rowText}`;
       extensions: [
         frontmatterDecorationField,
         detailsDecorationField,
-        tableDisplayWidthsField,
         tableDecorationField,
         mermaidDecorationField,
         gherkinDecorationField,
@@ -55984,7 +55983,7 @@ ${rowText}`;
         color: "var(--rip-muted)",
         opacity: "0.55"
       },
-      // Column widths from the delimiter row (see tableColumnWidths.js), set on the
+      // Column widths from the table layout, set on the
       // table's <col> elements. The table takes the width of its columns, so
       // widening one scrolls instead of squeezing the others, and the cells of a
       // sized column drop their own limits so the <col> width wins.
@@ -57360,13 +57359,19 @@ ${rowText}`;
             syntaxHighlighting(markdownHighlightStyle),
             // Wrapping Markdown in yamlFrontmatter keeps a leading "---" header
             // parsed as YAML instead of a setext heading or thematic break.
+            ...exportMode ? [] : [markdownEditing],
             yamlFrontmatter({
               content: markdown({
+                addKeymap: false,
                 extensions: GFM,
                 codeLanguages
               })
             }),
             ...previewExtensions.extensions,
+            tableColumnLayout.init((state) => restoreTableColumnLayout(
+              state,
+              readJsonScript("initial-table-layout", [])
+            )),
             EditorView.domEventHandlers({
               blur(event, view2) {
                 slashCommands2.close();
@@ -57433,6 +57438,10 @@ ${rowText}`;
             EditorView.updateListener.of((update) => {
               slashCommands2.sync(update);
               outlineNavigation.sync(update);
+              const tableLayout = update.state.field(tableColumnLayout);
+              if (!exportMode && tableLayout !== update.startState.field(tableColumnLayout)) {
+                hostPort.postMessage({ type: "saveTableColumnLayout", layouts: [...tableLayout.values()] });
+              }
               if (update.focusChanged && !update.view.hasFocus) {
                 documentSync.flush();
               }

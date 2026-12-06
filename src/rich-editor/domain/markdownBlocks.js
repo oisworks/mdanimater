@@ -150,8 +150,7 @@ export function isThematicBreakLine(text) {
 }
 
 export function parseListMarker(text) {
-  // Enter at the body start trims the separator from the preceding empty
-  // item. A marker at end of line is still valid Markdown list syntax.
+  // Existing documents can contain bare markers for empty items.
   const match = text.match(/^(\s*)((?:[-+*])|(?:\d+[.)]))(\s+|$)/);
   if (!match) {
     return null;
@@ -661,6 +660,7 @@ export function createTableBlock(doc, headerLine, delimiterLine, bodyLines, last
     columnCount,
     alignments,
     columnWidths,
+    delimiterCells: delimiterCells.map((cell) => cell.text),
     indent: headerRow.indent,
     usesLeadingPipe: headerRow.usesLeadingPipe,
     usesTrailingPipe: headerRow.usesTrailingPipe,

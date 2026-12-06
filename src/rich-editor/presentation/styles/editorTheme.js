@@ -1082,7 +1082,7 @@ export function createEditorThemeExtension() {
     color: "var(--rip-muted)",
     opacity: "0.55",
   },
-  // Column widths from the delimiter row (see tableColumnWidths.js), set on the
+  // Column widths from the table layout, set on the
   // table's <col> elements. The table takes the width of its columns, so
   // widening one scrolls instead of squeezing the others, and the cells of a
   // sized column drop their own limits so the <col> width wins.

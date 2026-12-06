@@ -33,6 +33,7 @@ import { createGitDiffGutter } from "./rich-editor/presentation/codemirror/gitDi
 import { createLintDecorations } from "./rich-editor/presentation/codemirror/lintDecorations.js";
 import { findLinkAtClick } from "./rich-editor/presentation/codemirror/links.js";
 import { listIndentKeymap } from "./rich-editor/presentation/codemirror/listIndent.js";
+import { markdownEditing } from "./rich-editor/presentation/codemirror/markdownEditing.js";
 import { createSlashCommandController } from "./rich-editor/presentation/codemirror/slashCommands.js";
 import { createPreviewExtensions } from "./rich-editor/presentation/codemirror/previewExtensions.js";
 import { createChatEditsBanner } from "./rich-editor/presentation/chatEdits/chatEditsBanner.js";
@@ -57,6 +58,7 @@ import {
 import { createEditorThemeExtension } from "./rich-editor/presentation/styles/editorTheme.js";
 import { injectStyles } from "./rich-editor/presentation/styles/globalStyles.js";
 import { closeTableContextMenu } from "./rich-editor/presentation/table/tablePreview.js";
+import { restoreTableColumnLayout, tableColumnLayout } from "./rich-editor/presentation/table/tableColumnLayout.js";
 
 const initialRuntime = readJsonScript("initial-runtime", {});
 const exportMode = initialRuntime.exportMode === true;
@@ -244,13 +246,18 @@ queueMicrotask(() => {
           syntaxHighlighting(markdownHighlightStyle),
           // Wrapping Markdown in yamlFrontmatter keeps a leading "---" header
           // parsed as YAML instead of a setext heading or thematic break.
+          ...(exportMode ? [] : [markdownEditing]),
           yamlFrontmatter({
             content: markdown({
+              addKeymap: false,
               extensions: GFM,
               codeLanguages,
             }),
           }),
           ...previewExtensions.extensions,
+          tableColumnLayout.init(state => restoreTableColumnLayout(
+            state, readJsonScript("initial-table-layout", []),
+          )),
           EditorView.domEventHandlers({
             blur(event, view) {
               slashCommands.close();
@@ -321,6 +328,10 @@ queueMicrotask(() => {
           EditorView.updateListener.of((update) => {
             slashCommands.sync(update);
             outlineNavigation.sync(update);
+            const tableLayout = update.state.field(tableColumnLayout);
+            if (!exportMode && tableLayout !== update.startState.field(tableColumnLayout)) {
+              hostPort.postMessage({ type: "saveTableColumnLayout", layouts: [...tableLayout.values()] });
+            }
             if (update.focusChanged && !update.view.hasFocus) {
               documentSync.flush();
             }

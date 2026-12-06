@@ -2,7 +2,7 @@
   "name": "mdanimater",
   "displayName": "mdanimater",
   "description": "Edit Markdown in a rich inline preview that keeps your typing and AI edits together, with editable tables, resizable columns, colored Mermaid diagrams, Gherkin boards, HTML/PDF export, Rich Diff, and VS Code's own undo.",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "publisher": "oisworks",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {

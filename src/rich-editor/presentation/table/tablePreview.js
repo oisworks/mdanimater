@@ -9,16 +9,11 @@ import {
   unescapeMarkdownTableCellPipes,
 } from "../../../markdown/tableCells.js";
 import {
-  columnContentWidths,
-  formatDelimiterCell,
-} from "../../domain/tableColumnWidths.js";
-import {
   applyColumnWidths,
   createColumnGroup,
   createColumnResizeHandle,
 } from "./columnResize.js";
-
-import { getTableDisplayWidths, setTableDisplayWidths } from "./displayWidths.js";
+import { setTableColumnWidths, tableColumnLayout } from "./tableColumnLayout.js";
 
 let tableContextMenu = null;
 let tableContextMenuAnchor = null;
@@ -279,7 +274,7 @@ export function createTablePreviewWidgetClass({
         );
       }
       table.appendChild(tbody);
-      applyColumnWidths(table, getTableDisplayWidths(view.state, this.tableBlock));
+      applyColumnWidths(table, this.getColumnWidths(view));
 
       if (!readOnly) {
         const toolbar = document.createElement("div");
@@ -483,15 +478,11 @@ export function createTablePreviewWidgetClass({
               createColumnResizeHandle({
                 wrapper,
                 columnIndex,
-                getWidths: () => getTableDisplayWidths(view.state, this.tableBlock),
-                getAlignments: () => this.tableBlock.alignments,
+                getWidths: () => this.getColumnWidths(view),
                 onResize: (widths) => this.resizeColumns(view, wrapper, widths),
-                onReset: () =>
-                  this.resizeColumns(
-                    view,
-                    wrapper,
-                    this.tableBlock.columnWidths.map(() => null),
-                  ),
+                onReset: () => this.resizeColumns(
+                  view, wrapper, this.getColumnWidths(view).map(() => null),
+                ),
               }),
             );
           }
@@ -694,11 +685,15 @@ export function createTablePreviewWidgetClass({
           rows[startRow + rowOffset][startColumn + columnOffset] = value;
         });
       });
-      const alignments = [...this.tableBlock.alignments];
-      while (alignments.length < requiredColumns) alignments.push("left");
-      const widths = [...this.tableBlock.columnWidths];
+      if (requiredColumns === this.tableBlock.columnCount) {
+        this.replaceTable(view, rows);
+        return;
+      }
+      const delimiters = [...this.tableBlock.delimiterCells];
+      const widths = [...this.getColumnWidths(view)];
+      while (delimiters.length < requiredColumns) delimiters.push("---");
       while (widths.length < requiredColumns) widths.push(null);
-      this.replaceTable(view, rows, alignments, widths);
+      this.replaceTable(view, rows, delimiters, widths);
     }
   
     focusSource(view, sourceFrom) {
@@ -761,22 +756,22 @@ export function createTablePreviewWidgetClass({
       this.replaceTable(
         view,
         rows,
-        [...this.tableBlock.alignments, "left"],
-        [...this.tableBlock.columnWidths, null],
+        [...this.tableBlock.delimiterCells, "---"],
+        [...this.getColumnWidths(view), null],
       );
+    }
+
+    getColumnWidths(view) {
+      return view.state.field(tableColumnLayout).get(this.tableBlock.from)?.widths ??
+        this.tableBlock.columnWidths;
     }
 
     resizeColumns(view, wrapper, widths) {
       if (view.state.readOnly) {
         return;
       }
-      // Never commit pending cell input or dirty Markdown just to change layout.
-      view.dispatch({
-        effects: setTableDisplayWidths.of({
-          from: this.tableBlock.from, to: this.tableBlock.sourceTo, widths,
-        }),
-      });
       applyColumnWidths(wrapper.querySelector(".cm-rich-table"), widths);
+      view.dispatch({ effects: setTableColumnWidths.of({ from: this.tableBlock.from, widths }) });
       requestEditorMeasure(view);
     }
   
@@ -785,9 +780,9 @@ export function createTablePreviewWidgetClass({
         return;
       }
       const rows = collectEditableTableRows(wrapper, this.tableBlock);
-      const alignments = [...this.tableBlock.alignments];
-      const widths = [...this.tableBlock.columnWidths];
+      const widths = [...this.getColumnWidths(view)];
       const columnCount = Math.max(1, this.tableBlock.columnCount);
+      let delimiters = this.tableBlock.delimiterCells;
 
       // Mutate the in-memory grid first, then serialize once. This keeps every
       // context-menu action consistent with edits already made in contenteditable
@@ -798,7 +793,8 @@ export function createTablePreviewWidgetClass({
             ? Math.max(0, Math.min(columnIndex, columnCount))
             : Math.min(columnIndex + 1, columnCount);
         rows.forEach((row) => row.splice(insertAt, 0, ""));
-        alignments.splice(insertAt, 0, "left");
+        delimiters = Array.from({ length: columnCount }, (_, index) => delimiters[index] ?? "---");
+        delimiters.splice(insertAt, 0, "---");
         widths.splice(insertAt, 0, null);
       } else if (action === "delete-column") {
         if (columnCount <= 1) {
@@ -806,7 +802,8 @@ export function createTablePreviewWidgetClass({
         }
         const deleteAt = Math.max(0, Math.min(columnIndex, columnCount - 1));
         rows.forEach((row) => row.splice(deleteAt, 1));
-        alignments.splice(deleteAt, 1);
+        delimiters = Array.from({ length: columnCount }, (_, index) => delimiters[index] ?? "---");
+        delimiters.splice(deleteAt, 1);
         widths.splice(deleteAt, 1);
       } else if (action === "add-row-above" || action === "add-row-below") {
         if (rowIndex <= 0) {
@@ -819,7 +816,7 @@ export function createTablePreviewWidgetClass({
         rows.splice(
           insertAt,
           0,
-          Array.from({ length: alignments.length }, () => ""),
+          Array.from({ length: columnCount }, () => ""),
         );
       } else if (action === "delete-row") {
         if (rowIndex <= 0 || rowIndex >= rows.length) {
@@ -830,7 +827,7 @@ export function createTablePreviewWidgetClass({
         return;
       }
 
-      this.replaceTable(view, rows, alignments, widths);
+      this.replaceTable(view, rows, delimiters, widths);
     }
   
     commitTableEdits(view, wrapper) {
@@ -847,18 +844,13 @@ export function createTablePreviewWidgetClass({
     replaceTable(
       view,
       rows,
-      alignments = this.tableBlock.alignments,
-      widths = this.tableBlock.columnWidths,
+      delimiters = this.tableBlock.delimiterCells,
+      widths = this.getColumnWidths(view),
     ) {
       if (view.state.readOnly) {
         return;
       }
-      const nextText = serializeMarkdownTable(
-        this.tableBlock,
-        rows,
-        alignments,
-        widths,
-      );
+      const nextText = serializeMarkdownTable(this.tableBlock, rows, delimiters);
       const currentText = view.state.doc.sliceString(
         this.tableBlock.from,
         this.tableBlock.sourceTo,
@@ -872,7 +864,13 @@ export function createTablePreviewWidgetClass({
           to: this.tableBlock.sourceTo,
           insert: nextText,
         },
-        effects: setActiveTableEdit.of(null),
+        effects: [
+          setActiveTableEdit.of(null),
+          ...(view.state.field(tableColumnLayout).has(this.tableBlock.from) ||
+              this.tableBlock.columnWidths.some(width => width !== null)
+            ? [setTableColumnWidths.of({ from: this.tableBlock.from, widths })]
+            : []),
+        ],
       });
       requestEditorMeasure(view);
     }
@@ -982,24 +980,11 @@ export function createTablePreviewWidgetClass({
     );
   }
   
-  function serializeMarkdownTable(
-    tableBlock,
-    rows,
-    alignments = tableBlock.alignments,
-    widths = tableBlock.columnWidths,
-  ) {
+  function serializeMarkdownTable(tableBlock, rows, delimiters) {
     const columnCount = Math.max(
       1,
-      alignments.length,
+      delimiters.length,
       ...rows.map((row) => row.length),
-    );
-    const normalizedAlignments = Array.from(
-      { length: columnCount },
-      (_, index) => alignments[index] || "left",
-    );
-    const normalizedWidths = Array.from(
-      { length: columnCount },
-      (_, index) => widths[index] ?? null,
     );
     const normalizedRows = rows.map((row) =>
       Array.from({ length: columnCount }, (_, index) => row[index] || ""),
@@ -1007,23 +992,12 @@ export function createTablePreviewWidgetClass({
     const header =
       normalizedRows[0] || Array.from({ length: columnCount }, () => "");
     const bodyRows = normalizedRows.slice(1);
-    // Measured on the cell text as written, which is what the parser reads.
-    const contentWidths = columnContentWidths(
-      [header, ...bodyRows].map((row) => row.map(formatMarkdownTableCell)),
-      columnCount,
-    );
+    const delimiterRow = delimiters === tableBlock.delimiterCells && delimiters.length === columnCount
+      ? tableBlock.sourceRows[1].line.text
+      : formatMarkdownTableRow(tableBlock, Array.from({ length: columnCount }, (_, index) => delimiters[index] ?? "---"));
     return [
       formatMarkdownTableRow(tableBlock, header),
-      formatMarkdownTableRow(
-        tableBlock,
-        normalizedAlignments.map((alignment, index) =>
-          formatDelimiterCell(
-            alignment,
-            normalizedWidths[index],
-            contentWidths[index],
-          ),
-        ),
-      ),
+      delimiterRow,
       ...bodyRows.map((row) => formatMarkdownTableRow(tableBlock, row)),
     ].join("\n");
   }

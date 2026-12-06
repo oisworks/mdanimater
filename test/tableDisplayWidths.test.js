@@ -3,23 +3,23 @@ import { EditorState } from "@codemirror/state";
 import { history, undo } from "@codemirror/commands";
 import { findTableBlocks } from "../src/rich-editor/domain/markdownBlocks.js";
 import {
-  getTableDisplayWidths,
-  setTableDisplayWidths,
-  tableDisplayWidthsField,
-} from "../src/rich-editor/presentation/table/displayWidths.js";
+  setTableColumnWidths,
+  tableColumnLayout,
+} from "../src/rich-editor/presentation/table/tableColumnLayout.js";
 
 const table = "| A | B |\n| --- | --- |\n| a | b |";
 function create(doc = `intro\n\n${table}\n`) {
-  return EditorState.create({ doc, extensions: [tableDisplayWidthsField, history()] });
+  return EditorState.create({ doc, extensions: [tableColumnLayout, history()] });
 }
 function resize(state, widths = [20, 30]) {
   const block = findTableBlocks(state.doc)[0];
-  return state.update({ effects: setTableDisplayWidths.of({
-    from: block.from, to: block.sourceTo, widths,
+  return state.update({ effects: setTableColumnWidths.of({
+    from: block.from, widths,
   }) }).state;
 }
 function widths(state) {
-  return getTableDisplayWidths(state, findTableBlocks(state.doc)[0]);
+  const block = findTableBlocks(state.doc)[0];
+  return state.field(tableColumnLayout).get(block.from)?.widths ?? block.columnWidths;
 }
 
 describe("display-only table widths", () => {
@@ -69,6 +69,6 @@ describe("display-only table widths", () => {
     state = resize(state, [25, 35]);
     state = resize(state, [null, null]);
     expect(widths(state)).toEqual([null, null]);
-    expect(state.field(tableDisplayWidthsField)).toHaveLength(1);
+    expect(state.field(tableColumnLayout).size).toBe(1);
   });
 });

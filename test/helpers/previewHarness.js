@@ -12,14 +12,16 @@ import { EditorView } from "@codemirror/view";
 import { GFM } from "@lezer/markdown";
 
 import { codeLanguages } from "../../src/rich-editor/presentation/codemirror/language.js";
+import { markdownEditing } from "../../src/rich-editor/presentation/codemirror/markdownEditing.js";
 import { createPreviewExtensions } from "../../src/rich-editor/presentation/codemirror/previewExtensions.js";
 import { createInlineMarkdownSupport } from "../../src/rich-editor/presentation/markdown/inlineMarkdown.js";
+import { tableColumnLayout } from "../../src/rich-editor/presentation/table/tableColumnLayout.js";
 
 // Same language stack as richEditor.js: several decorations read the syntax tree,
 // so they only behave realistically with Markdown (plus GFM and front matter)
 // actually parsed.
 const markdownLanguage = yamlFrontmatter({
-  content: markdown({ extensions: GFM, codeLanguages }),
+  content: markdown({ addKeymap: false, extensions: GFM, codeLanguages }),
 });
 
 // jsdom performs no layout, so CodeMirror's coordinate lookups throw ("No tile
@@ -91,6 +93,8 @@ export function createPreviewHarness({
       doc,
       selection,
       extensions: [
+        markdownEditing,
+        tableColumnLayout,
         markdownLanguage,
         preview.extensions,
         extraExtensions,

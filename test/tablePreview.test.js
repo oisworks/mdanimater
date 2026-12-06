@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { closeTableContextMenu } from "../src/rich-editor/presentation/table/tablePreview.js";
+import { restoreTableColumnLayout, tableColumnLayout } from "../src/rich-editor/presentation/table/tableColumnLayout.js";
 import { createPreviewHarness } from "./helpers/previewHarness.js";
 
 // The caret starts outside the table so the rich preview is shown instead of the
@@ -403,7 +404,7 @@ describe("row and column actions", () => {
     expect(view.state.doc.toString()).toContain("| kept | 1 |  |");
   });
 
-  it("writes alignment delimiters back for every column", () => {
+  it("preserves the alignment delimiter row when adding a row", () => {
     harness = createPreviewHarness({
       doc: [
         "intro",
@@ -421,7 +422,7 @@ describe("row and column actions", () => {
       .querySelector('.cm-rich-table-action[title="Add row"]')
       .dispatchEvent(new MouseEvent("click", { bubbles: true }));
 
-    expect(harness.view.state.doc.toString()).toContain("| --- | :---: | ---: |");
+    expect(harness.view.state.doc.toString()).toContain("| :--- | :---: | ---: |");
   });
 
   it("preserves a borderless table's indent and missing outer pipes", () => {
@@ -437,7 +438,7 @@ describe("row and column actions", () => {
 
     expect(harness.view.state.doc.toString().split("\n").slice(2, 6)).toEqual([
       "   A | B ",
-      "   --- | --- ",
+      "  --- | ---",
       "   1 | 2 ",
       "    |  ",
     ]);
@@ -715,16 +716,15 @@ describe("column widths", () => {
     expect(delimiterLine(view)).toBe("| ------------ | ---: | --- |");
   });
 
-  it("widens a width that an edit makes equal to the content width", () => {
+  it("keeps the legacy width in the UI when an edit makes it equal to the content width", () => {
     vi.useFakeTimers();
     const { dom, view } = mountWidthTable();
-    // Twelve characters, as wide as the stored width: written as is, the
-    // delimiter would read back as an aligned table with no width.
     type(cellEditor(dom, 1, 0), "abcdefghijkl");
     dom.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     vi.advanceTimersByTime(0);
 
-    expect(delimiterLine(view)).toBe("| ------------- | ---: | --- |");
+    expect(delimiterLine(view)).toBe("| ------------ | ---: | --- |");
+    expect(columnWidths(harness.widget("TablePreviewWidget").toDOM(view))).toEqual(["12ch", "", ""]);
   });
 
   it("keeps widths when a row or a column is added", () => {
@@ -813,18 +813,40 @@ describe("resizing columns", () => {
     mouse(document, "mouseup", 140);
   });
 
-  it("keeps every column width in display state without changing the document", () => {
+  it("keeps the released width after redraw and reload without changing the document", () => {
     stubLayout();
     const { dom, view } = mountWidthTable();
+    const original = view.state.doc;
 
     mouse(resizer(dom, 0), "mousedown", 100);
     mouse(document, "mousemove", 140);
     mouse(document, "mouseup", 140);
 
-    expect(view.state.doc.toString()).toBe(WIDTH_TABLE_DOC);
-    expect(columnWidths(dom)).toEqual(["18ch", "13ch", "13ch"]);
-    expect(columnWidths(harness.widget("TablePreviewWidget").toDOM(view)))
-      .toEqual(["18ch", "13ch", "13ch"]);
+    expect(view.state.doc).toBe(original);
+    expect(columnWidths(harness.widget("TablePreviewWidget").toDOM(view))).toEqual(["18ch", "13ch", "13ch"]);
+
+    const savedLayouts = JSON.parse(JSON.stringify([...view.state.field(tableColumnLayout).values()]));
+    harness.destroy();
+    const reopened = mountWidthTable({
+      extraExtensions: [tableColumnLayout.init(state => restoreTableColumnLayout(state, savedLayouts))],
+    });
+    expect(columnWidths(reopened.dom)).toEqual(["18ch", "13ch", "13ch"]);
+    expect(reopened.view.state.doc.toString()).toBe(WIDTH_TABLE_DOC);
+  });
+
+  it("tracks a resized table when text is inserted before it and a column is added", () => {
+    stubLayout();
+    const { dom, view } = mountWidthTable();
+    mouse(resizer(dom, 0), "mousedown", 100);
+    mouse(document, "mousemove", 140);
+    mouse(document, "mouseup", 140);
+
+    view.dispatch({ changes: { from: 0, insert: "New paragraph\n\n" } });
+    const moved = harness.widget("TablePreviewWidget").toDOM(view);
+    expect(columnWidths(moved)).toEqual(["18ch", "13ch", "13ch"]);
+    mouse(moved.querySelector('[title="Add column"]'), "click", 0);
+    expect(columnWidths(harness.widget("TablePreviewWidget").toDOM(view))).toEqual(["18ch", "13ch", "13ch", ""]);
+    expect(view.state.doc.toString()).toContain("| ------------ | ---: | --- | --- |");
   });
 
   it("never makes a column narrower than the minimum width", () => {
@@ -835,27 +857,27 @@ describe("resizing columns", () => {
     mouse(document, "mousemove", -400);
     mouse(document, "mouseup", -400);
 
-    expect(columnWidths(dom)).toEqual(["13ch", "5ch", "13ch"]);
+    expect(columnWidths(dom)).toEqual(["13ch", "4ch", "13ch"]);
     expect(view.state.doc.toString()).toBe(WIDTH_TABLE_DOC);
   });
 
   it("keeps uncommitted cell input when a column is resized", () => {
-    vi.useFakeTimers();
     stubLayout();
+    vi.useFakeTimers();
     const { dom, view } = mountWidthTable();
-    type(cellEditor(dom, 1, 1), "kept");
+    const editor = cellEditor(dom, 1, 1);
+    type(editor, "kept");
 
     mouse(resizer(dom, 0), "mousedown", 100);
     mouse(document, "mousemove", 140);
     mouse(document, "mouseup", 140);
 
     expect(view.state.doc.toString()).toBe(WIDTH_TABLE_DOC);
-    expect(cellEditor(dom, 1, 1).textContent).toBe("kept");
+    expect(editor.textContent).toBe("kept");
     dom.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     vi.advanceTimersByTime(0);
-    expect(view.state.doc.toString()).toContain("| a | kept | x |");
-    expect(columnWidths(harness.widget("TablePreviewWidget").toDOM(view)))
-      .toEqual(["18ch", "13ch", "13ch"]);
+    expect(view.state.doc.toString()).toBe(WIDTH_TABLE_DOC.replace("| a | 1 | x |", "| a | kept | x |"));
+    expect(columnWidths(harness.widget("TablePreviewWidget").toDOM(view))).toEqual(["18ch", "13ch", "13ch"]);
   });
 
   it("does nothing when the handle is only clicked", () => {
@@ -905,19 +927,7 @@ describe("resizing columns", () => {
 
     expect(view.state.doc.toString()).toBe(WIDTH_TABLE_DOC);
     expect(columnWidths(dom)).toEqual(["", "", ""]);
-    expect(columnWidths(harness.widget("TablePreviewWidget").toDOM(view)))
-      .toEqual(["", "", ""]);
-  });
-
-  it("keeps display widths when text above the table changes", () => {
-    stubLayout();
-    const { dom, view } = mountWidthTable();
-    mouse(resizer(dom, 0), "mousedown", 100);
-    mouse(document, "mousemove", 140);
-    mouse(document, "mouseup", 140);
-    view.dispatch({ changes: { from: 0, insert: "New paragraph\n\n" } });
-    expect(columnWidths(harness.widget("TablePreviewWidget").toDOM(view)))
-      .toEqual(["18ch", "13ch", "13ch"]);
+    expect(columnWidths(harness.widget("TablePreviewWidget").toDOM(view))).toEqual(["", "", ""]);
   });
 
   it("does not share widths between editor views", () => {
@@ -926,6 +936,7 @@ describe("resizing columns", () => {
     mouse(resizer(dom, 0), "mousedown", 100);
     mouse(document, "mousemove", 140);
     mouse(document, "mouseup", 140);
+
     const other = createPreviewHarness({ doc: WIDTH_TABLE_DOC });
     expect(columnWidths(other.widget("TablePreviewWidget").toDOM(other.view)))
       .toEqual(["12ch", "", ""]);

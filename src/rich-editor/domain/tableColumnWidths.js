@@ -1,4 +1,4 @@
-// Column widths stored in a Markdown table's delimiter row.
+// Read legacy column widths from a Markdown table's delimiter row.
 //
 // Markdown has no syntax for column widths, so, as Pandoc does, the length of
 // each delimiter cell is read as that column's width in characters. Two kinds
@@ -7,7 +7,6 @@
 // as the column's widest content (what the table-format rule and Prettier
 // write when they align a table).
 
-const MIN_DASHES = 4;
 const MINIMAL_DASHES = 3;
 
 /**
@@ -74,50 +73,4 @@ export function parseColumnWidth(delimiterCell, contentWidth) {
     return null;
   }
   return value.length;
-}
-
-/**
- * The narrowest width that still reads back as a width.
- * @param {"left" | "center" | "right"} alignment
- * @returns {number}
- */
-export function minimumColumnWidth(alignment) {
-  return MIN_DASHES + colonCount(alignment);
-}
-
-/**
- * @param {"left" | "center" | "right"} alignment
- * @param {number | null} width
- * @param {number} contentWidth From columnContentWidths.
- * @returns {string}
- */
-export function formatDelimiterCell(alignment, width, contentWidth) {
-  let length = MINIMAL_DASHES + colonCount(alignment);
-  if (width !== null && width !== undefined) {
-    length = Math.max(minimumColumnWidth(alignment), Math.round(width));
-    // A cell as long as the content would read back as "no width".
-    if (length === contentWidth) {
-      length += 1;
-    }
-  }
-  const dashes = "-".repeat(length - colonCount(alignment));
-  if (alignment === "center") return `:${dashes}:`;
-  if (alignment === "right") return `${dashes}:`;
-  return dashes;
-}
-
-/**
- * @param {number} pixels
- * @param {number} characterPixels The rendered width of 1ch.
- * @param {"left" | "center" | "right"} alignment
- * @returns {number}
- */
-export function columnWidthFromPixels(pixels, characterPixels, alignment) {
-  return Math.max(minimumColumnWidth(alignment), Math.round(pixels / characterPixels));
-}
-
-function colonCount(alignment) {
-  if (alignment === "center") return 2;
-  if (alignment === "right") return 1;
-  return 0;
 }

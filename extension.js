@@ -1104,6 +1104,7 @@ class RichdownEditorProvider {
       }
     };
     const documentKey = document.uri.toString();
+    const tableLayoutKey = `tableColumnLayout:${documentKey}`;
     richEditorSessions.set(documentKey, session);
 
     webviewPanel.webview.html = getRichEditorHtml(
@@ -1113,7 +1114,8 @@ class RichdownEditorProvider {
       getRichEditorSettings(),
       // Revealed before the first paint, so the editor does not draw the top
       // of the document and then jump.
-      takePendingReveal(documentKey)
+      takePendingReveal(documentKey),
+      this.context.workspaceState.get(tableLayoutKey, [])
     );
     scheduleGitDiffUpdate(document.getText(), 0);
 
@@ -1171,6 +1173,11 @@ class RichdownEditorProvider {
 
       if (event.type === 'chatEditAction') {
         await runChatEditAction(document, event.action);
+        return;
+      }
+
+      if (event.type === 'saveTableColumnLayout' && Array.isArray(event.layouts)) {
+        await this.context.workspaceState.update(tableLayoutKey, event.layouts.length ? event.layouts : undefined);
         return;
       }
 
@@ -1810,7 +1817,7 @@ function resolveMarkdownImageUri(document, webview, src) {
   }
 }
 
-function getRichEditorHtml(context, webview, initialText, settings, initialReveal) {
+function getRichEditorHtml(context, webview, initialText, settings, initialReveal, tableLayout) {
   const nonce = getNonce();
   const scriptUri = getWebviewMediaUri(context, webview, 'richEditor.js');
   const mermaidScriptUri = getWebviewMediaUri(context, webview, 'mermaid.js');
@@ -1843,6 +1850,7 @@ function getRichEditorHtml(context, webview, initialText, settings, initialRevea
   <script type="application/json" id="mermaid-script-uri">${serializeForScript(mermaidScriptUri.toString())}</script>
   <script type="application/json" id="initial-git-diff">${serializeForScript([])}</script>
   <script type="application/json" id="initial-reveal">${serializeForScript(initialReveal ?? null)}</script>
+  <script type="application/json" id="initial-table-layout">${serializeForScript(tableLayout)}</script>
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`;

@@ -79,7 +79,7 @@ mdanimater は、この考えを普段の作業場所であるIDEの中で実現
 
 - `.md` と `.markdown` の file を既定で mdanimater で開きます。WSL・SSH・Dev Containers・Codespaces 上の file も対象です。Source Control から新しく開く Markdown の Git diff も、整形された Rich Diff で表示します。mdanimater と text editor は、editor 上部の button か command palette で切り替えられます。
 - 見出し・強調・inline code・link・画像・引用・task の checkbox・区切り線・syntax highlight 付きの code block・table・details block・Mermaid の図・Gherkin の scenario を、編集しながら表示します。
-- Markdown の table を rich table として編集できます。cell の編集、行と列の追加・削除ができ、cell 内の `<br>` は改行として表示します。列幅は見出し cell の右端を drag して変えられます。幅の変更は開いている editor 内の表示にだけ反映され、Markdown 本文や Git 差分は変わりません。右端を double-click すると自動幅に戻ります。調整した幅は editor を閉じると失われます。以前の区切り行に保存された幅は互換表示しますが、自動で書き換えません。
+- Markdown の table を rich table として編集できます。cell の編集、行と列の追加・削除ができ、cell 内の `<br>` は改行として表示します。見出し cell の右端を drag すると列幅が変わります。列幅はファイルごとの表示設定としてワークスペースに保存されます。右端を double-click すると、すべての列が自動幅に戻ります。 以前の区切り行に保存された幅は、初期表示に反映します。
 - Mermaid の図（Markdown の fence と Azure DevOps 形式の `::: mermaid` block）を表示します。配色の変更、全体表示、拡大縮小、移動、modal 表示ができます。
 - `gherkin`・`feature`・`cucumber` の code block を、切り替え可能な BDD board として表示します。
 - YAML の front matter を key・値・tag の card として表示します。card を click すると YAML を編集できます。
